@@ -1,0 +1,945 @@
+
+from workload_manager import (
+    add_assignment,
+    get_daily_workload,
+    get_weekly_workload
+)
+import streamlit as st
+import pandas as pd
+import sqlite3
+import joblib
+from datetime import date, timedelta
+from prediction_engine import predict_task_completion
+
+# ----------------------------------
+# APPLICATION CONFIGURATION
+# ----------------------------------
+
+st.set_page_config(
+    page_title="TaskBalance AI",
+    page_icon="📊",
+    layout="wide"
+)
+
+DATABASE_NAME = "taskbalance.db"
+
+# ----------------------------------
+# DATABASE FUNCTIONS
+# ----------------------------------
+
+def read_data(query, params=()):
+    with sqlite3.connect(DATABASE_NAME) as conn:
+        return pd.read_sql_query(query, conn, params=params)
+
+
+def get_count(table):
+    allowed_tables = [
+        "employees", "tasks", "assignments",
+        "prediction_history"
+    ]
+
+    if table not in allowed_tables:
+        return 0
+
+    with sqlite3.connect(DATABASE_NAME) as conn:
+        result = conn.execute(
+            f"SELECT COUNT(*) FROM {table}"
+        ).fetchone()
+
+    return result[0]
+
+
+# ----------------------------------
+# LOAD AI MODEL
+# ----------------------------------
+
+@st.cache_resource
+def load_model():
+    return joblib.load("random_forest_model.pkl")
+
+
+# ----------------------------------
+# HEADER
+# ----------------------------------
+
+st.title("📊 TaskBalance AI")
+
+st.subheader(
+    "AI-Based Task Balance and Workforce Management System"
+)
+
+st.write(
+    "An intelligent workforce management system "
+    "combining machine learning, employee management "
+    "and workload planning."
+)
+
+st.divider()
+
+# ----------------------------------
+# NAVIGATION
+# ----------------------------------
+
+page = st.sidebar.radio(
+    "Navigation",
+    [
+        "Dashboard",
+        "Employee Management",
+        "Task Management",
+        "Workload Planning",
+        "AI Prediction",
+        "Prediction History"
+    ]
+)
+
+# ----------------------------------
+# DASHBOARD
+# ----------------------------------
+
+if page == "Dashboard":
+
+    st.header("Workforce Overview")
+
+    today = date.today()
+    week_start = today - timedelta(days=today.weekday())
+    week_end = week_start + timedelta(days=6)
+
+    total_employees = get_count("employees")
+    total_tasks = get_count("tasks")
+    total_assignments = get_count("assignments")
+
+    weekly_hours = read_data("""
+        SELECT COALESCE(SUM(allocated_hours), 0)
+        AS total_hours
+        FROM assignments
+        WHERE week_start = ?
+        AND status = 'Active'
+    """, (week_start.isoformat(),))
+
+    assigned_hours = weekly_hours.iloc[0]["total_hours"]
+
+    # Dashboard metrics
+    col1, col2, col3, col4 = st.columns(4)
+
+    col1.metric("Total Employees", total_employees)
+    col2.metric("Total Tasks", total_tasks)
+    col3.metric("Total Assignments", total_assignments)
+    col4.metric(
+        "Hours Assigned This Week",
+        f"{assigned_hours:.1f}"
+    )
+
+    st.divider()
+
+    # Employee overview
+    st.subheader("Employee Overview")
+
+    employees = read_data("""
+        SELECT
+            employee_id,
+            employee_name,
+            skills,
+            daily_capacity_hours,
+            weekly_capacity_hours,
+            working_days
+        FROM employees
+        WHERE active = 1
+    """)
+
+    if not employees.empty:
+        st.dataframe(
+            employees,
+            use_container_width=True,
+            hide_index=True
+        )
+    else:
+        st.info("No employees registered yet.")
+
+    st.divider()
+
+    # Task overview
+    st.subheader("Task Overview")
+
+    tasks = read_data("""
+        SELECT
+            task_id,
+            task_name,
+            priority,
+            estimated_hours,
+            deadline_date,
+            status
+        FROM tasks
+        ORDER BY deadline_date
+    """)
+
+    if not tasks.empty:
+        st.dataframe(
+            tasks,
+            use_container_width=True,
+            hide_index=True
+        )
+    else:
+        st.info("No tasks registered yet.")
+
+    st.caption(
+        f"Current planning week: {week_start} to {week_end}"
+    )
+
+# ----------------------------------
+# OTHER PAGES - UNDER DEVELOPMENT
+# ----------------------------------
+
+
+elif page == "Employee Management":
+
+    st.header("👥 Employee Management")
+
+    employees = read_data("""
+        SELECT * FROM employees
+        ORDER BY employee_name
+    """)
+
+    # ADD EMPLOYEE
+    st.subheader("➕ Register New Employee")
+
+    with st.form("add_employee_form"):
+
+        col1, col2 = st.columns(2)
+
+        with col1:
+            new_id = st.text_input("Employee ID")
+            new_name = st.text_input("Employee Name")
+            new_skills = st.text_input("Skills")
+
+        with col2:
+            daily_capacity = st.number_input(
+                "Daily Working Capacity (Hours)",
+                min_value=1.0,
+                max_value=24.0,
+                value=8.0
+            )
+
+            weekly_capacity = st.number_input(
+                "Weekly Working Capacity (Hours)",
+                min_value=1.0,
+                max_value=168.0,
+                value=40.0
+            )
+
+            working_days = st.number_input(
+                "Working Days Per Week",
+                min_value=1,
+                max_value=7,
+                value=5
+            )
+
+        add_button = st.form_submit_button(
+            "Add Employee",
+            use_container_width=True
+        )
+
+    if add_button:
+
+        if not new_id.strip() or not new_name.strip():
+            st.error("Employee ID and name are required.")
+
+        elif daily_capacity * working_days > weekly_capacity:
+            st.error(
+                "Weekly capacity cannot be lower than "
+                "daily capacity multiplied by working days."
+            )
+
+        else:
+            try:
+                with sqlite3.connect(DATABASE_NAME) as conn:
+                    conn.execute("""
+                        INSERT INTO employees (
+                            employee_id,
+                            employee_name,
+                            skills,
+                            daily_capacity_hours,
+                            weekly_capacity_hours,
+                            working_days,
+                            active
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, 1)
+                    """, (
+                        new_id.strip(),
+                        new_name.strip(),
+                        new_skills.strip(),
+                        daily_capacity,
+                        weekly_capacity,
+                        working_days
+                    ))
+
+                st.success("Employee added successfully!")
+                st.rerun()
+
+            except sqlite3.IntegrityError:
+                st.error(
+                    "This Employee ID already exists."
+                )
+
+    st.divider()
+
+    # VIEW EMPLOYEES
+    st.subheader("📋 Registered Employees")
+
+    active_employees = employees[
+        employees["active"] == 1
+    ]
+
+    if not active_employees.empty:
+        st.dataframe(
+            active_employees[
+                [
+                    "employee_id",
+                    "employee_name",
+                    "skills",
+                    "daily_capacity_hours",
+                    "weekly_capacity_hours",
+                    "working_days"
+                ]
+            ],
+            use_container_width=True,
+            hide_index=True
+        )
+    else:
+        st.info("No active employees registered.")
+
+    st.divider()
+
+    # EDIT EMPLOYEE
+    st.subheader("✏️ Edit Employee")
+
+    if not active_employees.empty:
+
+        selected_id = st.selectbox(
+            "Select Employee",
+            active_employees["employee_id"].tolist()
+        )
+
+        selected = active_employees[
+            active_employees["employee_id"] == selected_id
+        ].iloc[0]
+
+        with st.form("edit_employee_form"):
+
+            edit_name = st.text_input(
+                "Employee Name",
+                value=selected["employee_name"]
+            )
+
+            edit_skills = st.text_input(
+                "Skills",
+                value=selected["skills"] or ""
+            )
+
+            edit_daily = st.number_input(
+                "Daily Capacity",
+                min_value=1.0,
+                max_value=24.0,
+                value=float(selected["daily_capacity_hours"])
+            )
+
+            edit_weekly = st.number_input(
+                "Weekly Capacity",
+                min_value=1.0,
+                max_value=168.0,
+                value=float(selected["weekly_capacity_hours"])
+            )
+
+            edit_days = st.number_input(
+                "Working Days",
+                min_value=1,
+                max_value=7,
+                value=int(selected["working_days"])
+            )
+
+            update_button = st.form_submit_button(
+                "Save Changes",
+                use_container_width=True
+            )
+
+        if update_button:
+
+            if not edit_name.strip():
+                st.error("Employee name is required.")
+
+            elif edit_daily * edit_days > edit_weekly:
+                st.error(
+                    "Weekly capacity cannot be lower than "
+                    "daily capacity multiplied by working days."
+                )
+
+            else:
+                with sqlite3.connect(DATABASE_NAME) as conn:
+                    conn.execute("""
+                        UPDATE employees
+                        SET employee_name = ?,
+                            skills = ?,
+                            daily_capacity_hours = ?,
+                            weekly_capacity_hours = ?,
+                            working_days = ?
+                        WHERE employee_id = ?
+                    """, (
+                        edit_name.strip(),
+                        edit_skills.strip(),
+                        edit_daily,
+                        edit_weekly,
+                        edit_days,
+                        selected_id
+                    ))
+
+                st.success("Employee updated successfully!")
+                st.rerun()
+
+        # DEACTIVATE EMPLOYEE
+        if st.button("Deactivate Selected Employee"):
+            with sqlite3.connect(DATABASE_NAME) as conn:
+                conn.execute("""
+                    UPDATE employees
+                    SET active = 0
+                    WHERE employee_id = ?
+                """, (selected_id,))
+
+            st.success("Employee deactivated.")
+            st.rerun()
+
+
+elif page == "Task Management":
+
+    st.header("📋 Task Management")
+
+    tasks = read_data("""
+        SELECT * FROM tasks
+        ORDER BY deadline_date
+    """)
+
+    # ADD TASK
+    st.subheader("➕ Register New Task")
+
+    with st.form("add_task_form"):
+
+        col1, col2 = st.columns(2)
+
+        with col1:
+            new_task_id = st.text_input("Task ID")
+            new_task_name = st.text_input("Task Name")
+            description = st.text_area("Task Description")
+            required_skills = st.text_input(
+    "Required Skills",
+    placeholder="e.g. Python, SQL, Machine Learning"
+)
+
+            priority = st.select_slider(
+                "Task Priority",
+                options=[1, 2, 3, 4, 5],
+                value=3
+            )
+
+        with col2:
+            estimated_hours = st.number_input(
+                "Estimated Hours",
+                min_value=0.5,
+                max_value=500.0,
+                value=5.0,
+                step=0.5
+            )
+
+            deadline = st.date_input(
+                "Task Deadline",
+                min_value=date.today()
+            )
+
+        add_task_button = st.form_submit_button(
+            "Add Task",
+            use_container_width=True
+        )
+
+    if add_task_button:
+
+        if not new_task_id.strip() or not new_task_name.strip():
+            st.error("Task ID and task name are required.")
+
+        else:
+            try:
+                with sqlite3.connect(DATABASE_NAME) as conn:
+                    conn.execute("""
+                       INSERT INTO tasks (
+    task_id,
+    task_name,
+    description,
+    priority,
+    estimated_hours,
+    deadline_date,
+    status,
+    required_skills
+)
+VALUES (?, ?, ?, ?, ?, ?, 'Unassigned', ?)
+                    """, (
+                        new_task_id.strip(),
+                        new_task_name.strip(),
+                        description.strip(),
+priority,
+estimated_hours,
+deadline.isoformat(),
+required_skills.strip()
+                    ))
+
+                st.success("Task added successfully!")
+                st.rerun()
+
+            except sqlite3.IntegrityError:
+                st.error("This Task ID already exists.")
+
+    st.divider()
+
+    # VIEW TASKS
+    st.subheader("📋 Registered Tasks")
+
+    if not tasks.empty:
+
+        st.dataframe(
+            tasks[
+                [
+                    "task_id",
+                    "task_name",
+                    "required_skills",
+                    "priority",
+                    "estimated_hours",
+                    "deadline_date",
+                    "status"
+                ]
+            ],
+            use_container_width=True,
+            hide_index=True
+        )
+
+    else:
+        st.info("No tasks registered yet.")
+
+    st.divider()
+
+    # EDIT TASK
+    st.subheader("✏️ Edit Task")
+
+    if not tasks.empty:
+
+        selected_task_id = st.selectbox(
+            "Select Task",
+            tasks["task_id"].tolist()
+        )
+
+        selected_task = tasks[
+            tasks["task_id"] == selected_task_id
+        ].iloc[0]
+
+        with st.form("edit_task_form"):
+
+            edit_name = st.text_input(
+                "Task Name",
+                value=selected_task["task_name"]
+            )
+
+            edit_description = st.text_area(
+                "Description",
+                value=selected_task["description"] or ""
+            )
+            edit_required_skills = st.text_input(
+    "Required Skills",
+    value=selected_task["required_skills"] or "",
+    placeholder="e.g. Python, SQL, Machine Learning"
+)
+
+            edit_priority = st.select_slider(
+                "Priority",
+                options=[1, 2, 3, 4, 5],
+                value=int(selected_task["priority"])
+            )
+
+            edit_hours = st.number_input(
+                "Estimated Hours",
+                min_value=0.5,
+                max_value=500.0,
+                value=float(selected_task["estimated_hours"]),
+                step=0.5
+            )
+
+            current_deadline = selected_task["deadline_date"]
+
+            edit_deadline = st.date_input(
+                "Deadline",
+                value=date.fromisoformat(current_deadline)
+                if current_deadline
+                else date.today()
+            )
+
+            statuses = [
+                "Unassigned",
+                "In Progress",
+                "Completed",
+                "On Hold",
+                "Cancelled"
+            ]
+
+            current_status = selected_task["status"]
+
+            if current_status not in statuses:
+                statuses.append(current_status)
+
+            edit_status = st.selectbox(
+                "Task Status",
+                statuses,
+                index=statuses.index(current_status)
+            )
+
+            update_task_button = st.form_submit_button(
+                "Save Task Changes",
+                use_container_width=True
+            )
+
+        if update_task_button:
+
+            if not edit_name.strip():
+                st.error("Task name is required.")
+
+            else:
+                with sqlite3.connect(DATABASE_NAME) as conn:
+                    conn.execute("""
+                        UPDATE tasks
+                        SET task_name = ?,
+                            description = ?,
+                            required_skills = ?,
+                            priority = ?,
+                            estimated_hours = ?,
+                            deadline_date = ?,
+                            status = ?
+                        WHERE task_id = ?
+                    """, (
+                        edit_name.strip(),
+                        edit_description.strip(),
+                        edit_required_skills.strip(),
+                        edit_priority,
+                        edit_hours,
+                        edit_deadline.isoformat(),
+                        edit_status,
+                        selected_task_id
+                    ))
+
+                st.success("Task updated successfully!")
+                st.rerun()
+
+
+
+elif page == "Workload Planning":
+
+    st.header("📅 Daily and Weekly Workload Planning")
+
+    selected_date = st.date_input(
+        "Select Planning Date",
+        value=date.today()
+    )
+
+    work_date = selected_date.isoformat()
+
+    st.divider()
+
+    # ----------------------------------
+    # NEW TASK ASSIGNMENT
+    # ----------------------------------
+
+    st.subheader("➕ Assign Task to Employee")
+
+    employees = read_data("""
+        SELECT employee_id, employee_name
+        FROM employees
+        WHERE active = 1
+        ORDER BY employee_name
+    """)
+
+    tasks = read_data("""
+        SELECT task_id, task_name, estimated_hours, status
+        FROM tasks
+        WHERE status NOT IN ('Completed', 'Cancelled')
+        ORDER BY task_name
+    """)
+
+    if employees.empty:
+        st.warning("Please register an employee first.")
+
+    elif tasks.empty:
+        st.warning("Please register an available task first.")
+
+    else:
+
+        employee_options = employees["employee_id"].tolist()
+        task_options = tasks["task_id"].tolist()
+
+        employee_names = dict(zip(
+            employees["employee_id"],
+            employees["employee_name"]
+        ))
+
+        task_names = dict(zip(
+            tasks["task_id"],
+            tasks["task_name"]
+        ))
+
+        with st.form("assignment_form"):
+
+            selected_employee = st.selectbox(
+                "Select Employee",
+                employee_options,
+                format_func=lambda x: (
+                    f"{employee_names[x]} ({x})"
+                )
+            )
+
+            selected_task = st.selectbox(
+                "Select Task",
+                task_options,
+                format_func=lambda x: (
+                    f"{task_names[x]} ({x})"
+                )
+            )
+
+            allocated_hours = st.number_input(
+                "Hours to Allocate",
+                min_value=0.5,
+                max_value=24.0,
+                value=2.0,
+                step=0.5
+            )
+
+            assign_button = st.form_submit_button(
+                "Assign Task",
+                use_container_width=True
+            )
+
+        if assign_button:
+
+            result = add_assignment(
+                selected_task,
+                selected_employee,
+                work_date,
+                allocated_hours
+            )
+
+            if result == "Assignment created successfully!":
+                st.success(result)
+
+                with sqlite3.connect(DATABASE_NAME) as conn:
+                    conn.execute("""
+                        UPDATE tasks
+                        SET status = 'In Progress'
+                        WHERE task_id = ?
+                        AND status = 'Unassigned'
+                    """, (selected_task,))
+
+                st.rerun()
+
+            else:
+                st.error(result)
+
+    st.divider()
+
+    # ----------------------------------
+    # DAILY WORKLOAD
+    # ----------------------------------
+
+    st.subheader("☀️ Daily Workload Overview")
+
+    daily_data = pd.DataFrame(
+        get_daily_workload(work_date)
+    )
+
+    if not daily_data.empty:
+
+        st.dataframe(
+            daily_data,
+            use_container_width=True,
+            hide_index=True
+        )
+
+        st.bar_chart(
+            daily_data.set_index("employee_name")[
+                ["assigned_hours", "available_hours"]
+            ]
+        )
+
+    else:
+        st.info("No active employees available.")
+
+    st.divider()
+
+    # ----------------------------------
+    # WEEKLY WORKLOAD
+    # ----------------------------------
+
+    st.subheader("📊 Weekly Workload Overview")
+
+    weekly_data = pd.DataFrame(
+        get_weekly_workload(work_date)
+    )
+
+    if not weekly_data.empty:
+
+        st.dataframe(
+            weekly_data,
+            use_container_width=True,
+            hide_index=True
+        )
+
+        st.bar_chart(
+            weekly_data.set_index("employee_name")[
+                ["assigned_hours", "available_hours"]
+            ]
+        )
+
+    else:
+        st.info("No weekly workload data available.")
+
+    st.divider()
+
+    # ----------------------------------
+    # ASSIGNMENT DETAILS
+    # ----------------------------------
+
+    st.subheader("📋 Assignment Details")
+
+    assignment_data = read_data("""
+        SELECT
+            a.assignment_id,
+            t.task_name,
+            e.employee_name,
+            a.work_date,
+            a.allocated_hours,
+            a.status
+        FROM assignments a
+        JOIN tasks t ON a.task_id = t.task_id
+        JOIN employees e ON a.employee_id = e.employee_id
+        WHERE a.work_date = ?
+        ORDER BY a.work_date
+    """, (work_date,))
+
+    if not assignment_data.empty:
+
+        st.dataframe(
+            assignment_data,
+            use_container_width=True,
+            hide_index=True
+        )
+
+    else:
+        st.info("No assignments for this date yet.")
+
+
+elif page == "AI Prediction":
+    st.header("AI Task Completion Prediction")
+    st.write("Select a task and an employee to predict the likelihood of completing the task on time.")
+
+    employees = read_data("""
+        SELECT employee_id, employee_name
+        FROM employees
+        WHERE active = 1
+        ORDER BY employee_name
+    """)
+
+    tasks = read_data("""
+        SELECT task_id, task_name, status
+        FROM tasks
+        WHERE status NOT IN ('Completed', 'Cancelled')
+        ORDER BY task_name
+    """)
+
+    if employees.empty or tasks.empty:
+        st.warning("Please register at least one active employee and one available task.")
+    else:
+        employee_names = dict(zip(employees["employee_id"], employees["employee_name"]))
+        task_names = dict(zip(tasks["task_id"], tasks["task_name"]))
+
+        selected_employee = st.selectbox(
+            "Select Employee",
+            employees["employee_id"].tolist(),
+            format_func=lambda x: employee_names[x]
+        )
+
+        selected_task = st.selectbox(
+            "Select Task",
+            tasks["task_id"].tolist(),
+            format_func=lambda x: task_names[x]
+        )
+
+        if st.button("Generate Prediction"):
+            result = predict_task_completion(selected_task, selected_employee)
+
+            if "error" in result:
+                st.error(result["error"])
+            else:
+                st.subheader("Prediction Results")
+
+                st.write("**Employee:**", result["employee_name"])
+                st.write("**Task:**", result["task_name"])
+                st.write("**Skill Match:**", round(result["skill_match"], 2), "/ 5")
+                st.write("**Current Workload:**", result["current_workload"], "/ 10")
+                st.write("**Available Weekly Hours:**", result["available_hours"])
+
+                probability = result["on_time_probability"] * 100
+
+                if result["predicted_result"] == 1:
+                    st.success("Likely to complete the task on time.")
+                else:
+                    st.warning("There is a risk of task delay.")
+
+                st.metric("On-Time Completion Probability", f"{probability:.1f}%")
+
+                with sqlite3.connect(DATABASE_NAME) as conn:
+                    conn.execute("""
+                        INSERT INTO prediction_history (
+                            task_id, employee_id, predicted_result,
+                            on_time_probability, prediction_date
+                        )
+                        VALUES (?, ?, ?, ?, ?)
+                    """, (
+                        selected_task,
+                        selected_employee,
+                        result["predicted_result"],
+                        result["on_time_probability"],
+                        date.today().isoformat()
+                    ))
+
+                st.success("Prediction saved to history.")
+
+elif page == "Prediction History":
+    st.header("Prediction History")
+    st.write("View previously generated AI task completion predictions.")
+
+    history = read_data("""
+        SELECT
+            ph.prediction_id,
+            t.task_name,
+            e.employee_name,
+            CASE
+                WHEN ph.predicted_result = 1 THEN 'Likely on time'
+                ELSE 'Risk of delay'
+            END AS predicted_outcome,
+            ROUND(ph.on_time_probability * 100, 1)
+                AS probability_percent,
+            ph.prediction_date
+        FROM prediction_history ph
+        LEFT JOIN tasks t ON ph.task_id = t.task_id
+        LEFT JOIN employees e ON ph.employee_id = e.employee_id
+        ORDER BY ph.prediction_id DESC
+    """)
+
+    if history.empty:
+        st.info("No predictions have been generated yet.")
+    else:
+        st.dataframe(
+            history,
+            use_container_width=True,
+            hide_index=True
+        )
+
+        st.metric("Total Predictions", len(history))

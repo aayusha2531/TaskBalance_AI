@@ -9,7 +9,10 @@ import pandas as pd
 import sqlite3
 import joblib
 from datetime import date, timedelta
-from prediction_engine import predict_task_completion
+from prediction_engine import (
+    predict_task_completion,
+    evaluate_all_employees
+)
 
 # ----------------------------------
 # APPLICATION CONFIGURATION
@@ -88,6 +91,8 @@ page = st.sidebar.radio(
         "Task Management",
         "Workload Planning",
         "AI Prediction",
+        "AI Employee Recommendation",
+        "Actual Task Outcomes",
         "Prediction History"
     ]
 )
@@ -910,6 +915,218 @@ elif page == "AI Prediction":
                     ))
 
                 st.success("Prediction saved to history.")
+
+elif page == "AI Employee Recommendation":
+    st.header("AI Employee Recommendation")
+
+    st.write(
+        "Select a task to evaluate and rank all active employees "
+        "by their predicted on-time probability."
+    )
+
+    tasks = read_data("""
+        SELECT task_id, task_name
+        FROM tasks
+        WHERE status NOT IN ('Completed', 'Cancelled')
+        ORDER BY task_name
+    """)
+
+    if tasks.empty:
+        st.warning("No available tasks found.")
+
+    else:
+        task_names = dict(
+            zip(tasks["task_id"], tasks["task_name"])
+        )
+
+        selected_task = st.selectbox(
+            "Select Task",
+            tasks["task_id"].tolist(),
+            format_func=lambda x: f"{task_names[x]} ({x})"
+        )
+
+        if st.button("Evaluate All Employees"):
+
+            result = evaluate_all_employees(selected_task)
+
+            if "error" in result:
+                st.error(result["error"])
+
+            else:
+                st.subheader(
+                    f"Recommendations for: {result['task_name']}"
+                )
+
+                st.metric(
+                    "Employees Evaluated",
+                    result["total_evaluated"]
+                )
+
+                results_df = pd.DataFrame(result["results"])
+
+                st.dataframe(
+                    results_df,
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+                st.caption(
+                    "Ranked by model-estimated on-time probability. "
+                    "Use these predictions as decision support, "
+                    "not as a replacement for managerial judgment."
+                )
+                
+
+elif page == "Actual Task Outcomes":
+    st.header("Actual Employee Task Outcomes")
+    st.write(
+        "Record the actual result for each employee assigned to a task. "
+        "Each employee-task combination is tracked separately."
+    )
+
+    assigned_pairs = read_data("""
+        SELECT DISTINCT
+            a.task_id,
+            t.task_name,
+            a.employee_id,
+            e.employee_name
+        FROM assignments a
+        JOIN tasks t ON a.task_id = t.task_id
+        JOIN employees e ON a.employee_id = e.employee_id
+        ORDER BY t.task_name, e.employee_name
+    """)
+
+    if assigned_pairs.empty:
+        st.info("No active employee-task assignments were found.")
+    else:
+        assigned_pairs["selection_label"] = (
+            assigned_pairs["task_name"].astype(str)
+            + " — "
+            + assigned_pairs["employee_name"].astype(str)
+            + " ("
+            + assigned_pairs["task_id"].astype(str)
+            + " / "
+            + assigned_pairs["employee_id"].astype(str)
+            + ")"
+        )
+
+        selected_label = st.selectbox(
+            "Select assigned task and employee",
+            assigned_pairs["selection_label"].tolist()
+        )
+        selected_pair = assigned_pairs[
+            assigned_pairs["selection_label"] == selected_label
+        ].iloc[0]
+
+        task_id = selected_pair["task_id"]
+        employee_id = selected_pair["employee_id"]
+
+        existing = read_data("""
+            SELECT actual_outcome, actual_completion_date
+            FROM task_outcomes
+            WHERE task_id = ? AND employee_id = ?
+        """, (task_id, employee_id))
+
+        existing_outcome = (
+            existing.iloc[0]["actual_outcome"]
+            if not existing.empty else "On Time"
+        )
+        outcome_options = ["On Time", "Late", "Not Completed"]
+
+        if existing_outcome not in outcome_options:
+            existing_outcome = "On Time"
+
+        with st.form("record_actual_outcome_form"):
+            actual_outcome = st.selectbox(
+                "Actual outcome",
+                outcome_options,
+                index=outcome_options.index(existing_outcome)
+            )
+
+            existing_date = (
+                existing.iloc[0]["actual_completion_date"]
+                if not existing.empty else None
+            )
+
+            default_date = date.today()
+            if existing_date:
+                try:
+                    default_date = date.fromisoformat(str(existing_date))
+                except ValueError:
+                    pass
+
+            completion_date = st.date_input(
+                "Actual completion date",
+                value=default_date,
+                disabled=(actual_outcome == "Not Completed")
+            )
+
+            save_outcome = st.form_submit_button(
+                "Save Actual Outcome",
+                use_container_width=True
+            )
+
+        if save_outcome:
+            saved_date = (
+                None
+                if actual_outcome == "Not Completed"
+                else completion_date.isoformat()
+            )
+
+            try:
+                with sqlite3.connect(DATABASE_NAME) as conn:
+                    conn.execute("""
+                        INSERT INTO task_outcomes (
+                            task_id,
+                            employee_id,
+                            actual_outcome,
+                            actual_completion_date,
+                            outcome_recorded_at
+                        )
+                        VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+                        ON CONFLICT(task_id, employee_id)
+                        DO UPDATE SET
+                            actual_outcome = excluded.actual_outcome,
+                            actual_completion_date = excluded.actual_completion_date,
+                            outcome_recorded_at = CURRENT_TIMESTAMP
+                    """, (
+                        task_id,
+                        employee_id,
+                        actual_outcome,
+                        saved_date
+                    ))
+
+                st.success("Actual task outcome saved successfully!")
+                st.rerun()
+
+            except sqlite3.Error as error:
+                st.error(f"Could not save outcome: {error}")
+
+    st.divider()
+    st.subheader("Recorded Employee Task Outcomes")
+
+    outcomes = read_data("""
+        SELECT
+            t.task_name,
+            e.employee_name,
+            o.actual_outcome,
+            o.actual_completion_date,
+            o.outcome_recorded_at
+        FROM task_outcomes o
+        JOIN tasks t ON o.task_id = t.task_id
+        JOIN employees e ON o.employee_id = e.employee_id
+        ORDER BY o.outcome_recorded_at DESC
+    """)
+
+    if outcomes.empty:
+        st.info("No actual outcomes have been recorded yet.")
+    else:
+        st.dataframe(
+            outcomes,
+            use_container_width=True,
+            hide_index=True
+        )
+        st.metric("Recorded Outcomes", len(outcomes))
 
 elif page == "Prediction History":
     st.header("Prediction History")

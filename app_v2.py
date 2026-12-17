@@ -908,11 +908,37 @@ elif page == "AI Prediction":
 
                 with sqlite3.connect(DATABASE_NAME) as conn:
                     conn.execute("""
+                        
+                with sqlite3.connect(DATABASE_NAME) as conn:
+                    conn.execute("""
                         INSERT INTO prediction_history (
-                            task_id, employee_id, predicted_result,
-                            on_time_probability, prediction_date
+                            task_id,
+                            employee_id,
+                            predicted_result,
+                            on_time_probability,
+                            prediction_date,
+                            skill_match,
+                            task_priority,
+                            current_workload,
+                            available_hours,
+                            estimated_hours,
+                            deadline_days
                         )
-                        VALUES (?, ?, ?, ?, ?)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, (
+                        selected_task,
+                        selected_employee,
+                        result["predicted_result"],
+                        result["on_time_probability"],
+                        date.today().isoformat(),
+                        result["skill_match"],
+                        result["task_priority"],
+                        result["current_workload"],
+                        result["available_hours"],
+                        result["estimated_hours"],
+                        result["deadline_days"]
+                    ))
+
                     """, (
                         selected_task,
                         selected_employee,
@@ -1073,6 +1099,7 @@ elif page == "Actual Task Outcomes":
                 use_container_width=True
             )
 
+        
         if save_outcome:
             saved_date = (
                 None
@@ -1082,6 +1109,24 @@ elif page == "Actual Task Outcomes":
 
             try:
                 with sqlite3.connect(DATABASE_NAME) as conn:
+
+                    # Create a table for actual training examples
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS task_training_examples (
+                            task_id TEXT NOT NULL,
+                            employee_id TEXT NOT NULL,
+                            skill_match REAL,
+                            task_priority REAL,
+                            current_workload REAL,
+                            available_hours REAL,
+                            estimated_hours REAL,
+                            deadline_days REAL,
+                            completed_on_time INTEGER NOT NULL,
+                            PRIMARY KEY (task_id, employee_id)
+                        )
+                    """)
+
+                    # Save the actual outcome
                     conn.execute("""
                         INSERT INTO task_outcomes (
                             task_id,
@@ -1103,13 +1148,88 @@ elif page == "Actual Task Outcomes":
                         saved_date
                     ))
 
+                    # Find the latest prediction with a complete feature snapshot
+                    prediction = conn.execute("""
+                        SELECT
+                            skill_match,
+                            task_priority,
+                            current_workload,
+                            available_hours,
+                            estimated_hours,
+                            deadline_days
+                        FROM prediction_history
+                        WHERE task_id = ?
+                        AND employee_id = ?
+                        AND skill_match IS NOT NULL
+                        AND task_priority IS NOT NULL
+                        AND current_workload IS NOT NULL
+                        AND available_hours IS NOT NULL
+                        AND estimated_hours IS NOT NULL
+                        AND deadline_days IS NOT NULL
+                        ORDER BY prediction_id DESC
+                        LIMIT 1
+                    """, (task_id, employee_id)).fetchone()
+
+                    if prediction:
+                        completed_on_time = (
+                            1 if actual_outcome == "On Time" else 0
+                        )
+
+                        conn.execute("""
+                            INSERT INTO task_training_examples (
+                                task_id,
+                                employee_id,
+                                skill_match,
+                                task_priority,
+                                current_workload,
+                                available_hours,
+                                estimated_hours,
+                                deadline_days,
+                                completed_on_time
+                            )
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            ON CONFLICT(task_id, employee_id)
+                            DO UPDATE SET
+                                skill_match = excluded.skill_match,
+                                task_priority = excluded.task_priority,
+                                current_workload = excluded.current_workload,
+                                available_hours = excluded.available_hours,
+                                estimated_hours = excluded.estimated_hours,
+                                deadline_days = excluded.deadline_days,
+                                completed_on_time = excluded.completed_on_time
+                        """, (
+                            task_id,
+                            employee_id,
+                            *prediction,
+                            completed_on_time
+                        ))
+
+                    else:
+                        st.warning(
+                            "Outcome saved, but no complete prediction "
+                            "snapshot was found. Generate a prediction for "
+                            "this employee and task before recording its "
+                            "outcome if you want to use it for training."
+                        )
+
+                        conn.execute("""
+                            DELETE FROM task_training_examples
+                            WHERE task_id = ? AND employee_id = ?
+                        """, (task_id, employee_id))
+
                 st.success("Actual task outcome saved successfully!")
+
+                if prediction:
+                    st.success(
+                        "Actual outcome linked to its prediction features "
+                        "for future model training."
+                    )
+
                 st.rerun()
 
             except sqlite3.Error as error:
                 st.error(f"Could not save outcome: {error}")
 
-    st.divider()
     st.subheader("Recorded Employee Task Outcomes")
 
     outcomes = read_data("""

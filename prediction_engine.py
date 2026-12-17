@@ -1,3 +1,4 @@
+
 import sqlite3
 import joblib
 import pandas as pd
@@ -17,12 +18,12 @@ FEATURES = [
 
 
 def calculate_skill_match(employee_skills, required_skills):
-    if not required_skills.strip():
+    if not required_skills or not required_skills.strip():
         return 3.0
 
     employee_set = {
         skill.strip().lower()
-        for skill in employee_skills.split(",")
+        for skill in (employee_skills or "").split(",")
         if skill.strip()
     }
 
@@ -65,7 +66,6 @@ def predict_task_completion(task_id, employee_id):
             return {"error": "Employee not found or inactive."}
 
         task_name, priority, estimated_hours, deadline, required_skills = task
-
         employee_name, employee_skills, weekly_capacity = employee
 
         today = date.today()
@@ -110,19 +110,20 @@ def predict_task_completion(task_id, employee_id):
             required_skills or ""
         )
 
+        features = {
+            "skill_match": skill_match,
+            "task_priority": priority,
+            "current_workload": current_workload,
+            "available_hours": available_hours,
+            "estimated_hours": estimated_hours,
+            "deadline_days": deadline_days
+        }
+
     model = joblib.load(MODEL_NAME)
 
-    input_data = pd.DataFrame([{
-        "skill_match": skill_match,
-        "task_priority": priority,
-        "current_workload": current_workload,
-        "available_hours": available_hours,
-        "estimated_hours": estimated_hours,
-        "deadline_days": deadline_days
-    }])
+    input_data = pd.DataFrame([features], columns=FEATURES)
 
     prediction = int(model.predict(input_data)[0])
-
     probabilities = model.predict_proba(input_data)[0]
 
     on_time_probability = float(
@@ -132,12 +133,11 @@ def predict_task_completion(task_id, employee_id):
     return {
         "task_name": task_name,
         "employee_name": employee_name,
-        "skill_match": skill_match,
-        "current_workload": current_workload,
-        "available_hours": available_hours,
+        **features,
         "predicted_result": prediction,
         "on_time_probability": on_time_probability
     }
+
 
 def evaluate_all_employees(task_id):
     """
@@ -162,6 +162,7 @@ def evaluate_all_employees(task_id):
             return {"error": "Task deadline is missing."}
 
         today = date.today()
+
         deadline_days = (
             date.fromisoformat(task["deadline_date"]) - today
         ).days
@@ -189,6 +190,7 @@ def evaluate_all_employees(task_id):
         model_inputs = []
 
         for employee in employees:
+
             employee_id = employee["employee_id"]
             weekly_capacity = employee["weekly_capacity_hours"] or 0
 
@@ -242,6 +244,8 @@ def evaluate_all_employees(task_id):
                 )
             })
 
+        task_name = task["task_name"]
+
     model = joblib.load(MODEL_NAME)
 
     input_data = pd.DataFrame(model_inputs, columns=FEATURES)
@@ -252,6 +256,7 @@ def evaluate_all_employees(task_id):
     on_time_index = list(model.classes_).index(1)
 
     for index, result in enumerate(results):
+
         result["Predicted Outcome"] = (
             "Likely on time"
             if int(predictions[index]) == 1
@@ -272,7 +277,7 @@ def evaluate_all_employees(task_id):
         result["Rank"] = rank
 
     return {
-        "task_name": task["task_name"],
+        "task_name": task_name,
         "total_evaluated": len(results),
         "results": results
     }

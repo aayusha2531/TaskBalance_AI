@@ -1,4 +1,5 @@
 
+import sqlite3
 import pandas as pd
 import joblib
 
@@ -22,11 +23,9 @@ from sklearn.metrics import (
 
 print("TASKBALANCE AI - MODEL TRAINING AND EVALUATION")
 
-# 1. Load dataset
-data = pd.read_csv("data/tasks.csv", sep="\t")
+DATABASE_NAME = "taskbalance.db"
 
-# 2. Define features and target
-features = [
+FEATURES = [
     "skill_match",
     "task_priority",
     "current_workload",
@@ -35,10 +34,100 @@ features = [
     "deadline_days"
 ]
 
-X = data[features]
+# 1. Load original dataset
+data = pd.read_csv("data/tasks.csv", sep="\t")
+
+data = data[FEATURES + ["completed_on_time"]].copy()
+
+# 2. Load actual employee outcomes from SQLite
+with sqlite3.connect(DATABASE_NAME) as conn:
+
+    table_exists = conn.execute("""
+        SELECT name
+        FROM sqlite_master
+        WHERE type = 'table'
+        AND name = 'task_training_examples'
+    """).fetchone()
+
+    if table_exists:
+        actual_data = pd.read_sql_query("""
+            SELECT
+                skill_match,
+                task_priority,
+                current_workload,
+                available_hours,
+                estimated_hours,
+                deadline_days,
+                completed_on_time
+            FROM task_training_examples
+        """, conn)
+    else:
+        actual_data = pd.DataFrame(columns=FEATURES + [
+            "completed_on_time"
+        ])
+
+print("\nDATASET INFORMATION")
+print("-------------------")
+print("Original records:", len(data))
+print("Actual outcome records:", len(actual_data))
+
+# 3. Combine original and actual records
+if not actual_data.empty:
+    data = pd.concat(
+        [data, actual_data],
+        ignore_index=True
+    )
+
+# 4. Clean and validate dataset
+for column in FEATURES + ["completed_on_time"]:
+    data[column] = pd.to_numeric(
+        data[column],
+        errors="coerce"
+    )
+
+data = data.dropna(
+    subset=FEATURES + ["completed_on_time"]
+)
+
+data["completed_on_time"] = (
+    data["completed_on_time"].astype(int)
+)
+
+data = data[
+    data["completed_on_time"].isin([0, 1])
+]
+
+X = data[FEATURES]
 y = data["completed_on_time"]
 
-# 3. Split dataset
+print("\nFINAL TRAINING DATA")
+print("-------------------")
+print("Total records:", len(data))
+print("Original records:", 200)
+print("Actual outcome records included:", len(actual_data))
+
+print("\nOutcome distribution:")
+print(y.value_counts().sort_index())
+
+if y.nunique() != 2:
+    raise ValueError(
+        "Training requires both outcome classes: "
+        "Delayed (0) and On Time (1)."
+    )
+
+if y.value_counts().min() < 5:
+    raise ValueError(
+        "At least five records per outcome class are required "
+        "for stratified 5-fold cross-validation."
+    )
+
+print("\nON-TIME RATE BY SKILL MATCH")
+print(
+    data.groupby("skill_match")["completed_on_time"]
+    .agg(["count", "mean"])
+)
+
+# 5. Split dataset
 X_train, X_test, y_train, y_test = train_test_split(
     X,
     y,
@@ -47,27 +136,19 @@ X_train, X_test, y_train, y_test = train_test_split(
     stratify=y
 )
 
-print("\nDATASET INFORMATION")
-print("-------------------")
-print("Total records:", len(data))
-print("Training records:", len(X_train))
-print("Testing records:", len(X_test))
+print("\nTRAINING RECORDS:", len(X_train))
+print("TESTING RECORDS:", len(X_test))
 
-print("\nTraining outcome distribution:")
-print(y_train.value_counts().sort_index())
-
-print("\nTesting outcome distribution:")
-print(y_test.value_counts().sort_index())
-
-# 4. Cross-validation setup
+# 6. Cross-validation setup
 cv = StratifiedKFold(
     n_splits=5,
     shuffle=True,
     random_state=42
 )
 
-# 5. Compare baseline models using training data only
-dummy_model = DummyClassifier(strategy="most_frequent")
+dummy_model = DummyClassifier(
+    strategy="most_frequent"
+)
 
 logistic_model = LogisticRegression(
     max_iter=1000
@@ -78,8 +159,8 @@ base_rf_model = RandomForestClassifier(
     class_weight="balanced"
 )
 
-print("\n5-FOLD CROSS-VALIDATION ON TRAINING DATA")
-print("----------------------------------------")
+print("\n5-FOLD CROSS-VALIDATION")
+print("-----------------------")
 
 for name, current_model in [
     ("Dummy Classifier", dummy_model),
@@ -99,7 +180,7 @@ for name, current_model in [
         f"(+/- {scores.std():.4f})"
     )
 
-# 6. Hyperparameter tuning for Random Forest
+# 7. Random Forest hyperparameter tuning
 parameter_grid = {
     "n_estimators": [100, 200, 300],
     "max_depth": [None, 5, 10],
@@ -117,7 +198,7 @@ grid_search = GridSearchCV(
 
 grid_search.fit(X_train, y_train)
 
-model = grid_search.best_estimator_
+candidate_model = grid_search.best_estimator_
 
 print("\nBEST RANDOM FOREST PARAMETERS")
 print("-----------------------------")
@@ -127,14 +208,13 @@ print(
     round(grid_search.best_score_, 4)
 )
 
-# 7. Fit comparison models
+# 8. Evaluate candidate model
 dummy_model.fit(X_train, y_train)
 logistic_model.fit(X_train, y_train)
 
-# 8. Evaluate all models on the same test set
 dummy_predictions = dummy_model.predict(X_test)
 logistic_predictions = logistic_model.predict(X_test)
-rf_predictions = model.predict(X_test)
+rf_predictions = candidate_model.predict(X_test)
 
 print("\nFINAL MODEL COMPARISON")
 print("----------------------")
@@ -144,28 +224,22 @@ for name, predictions in [
     ("Logistic Regression", logistic_predictions),
     ("Random Forest", rf_predictions)
 ]:
-    accuracy = accuracy_score(y_test, predictions)
-    balanced_accuracy = balanced_accuracy_score(
-        y_test, predictions
-    )
-
     print(f"\n{name}")
-    print(f"Accuracy: {accuracy:.4f}")
-    print(f"Balanced Accuracy: {balanced_accuracy:.4f}")
-
-# 9. Detailed Random Forest evaluation
-accuracy = accuracy_score(y_test, rf_predictions)
-
-balanced_accuracy = balanced_accuracy_score(
-    y_test, rf_predictions
-)
+    print(
+        "Accuracy:",
+        round(accuracy_score(y_test, predictions), 4)
+    )
+    print(
+        "Balanced Accuracy:",
+        round(
+            balanced_accuracy_score(y_test, predictions),
+            4
+        )
+    )
 
 print("\nRANDOM FOREST EVALUATION")
 print("------------------------")
-print(f"Accuracy: {accuracy:.4f}")
-print(f"Balanced Accuracy: {balanced_accuracy:.4f}")
 
-print("\nClassification Report:")
 print(classification_report(
     y_test,
     rf_predictions,
@@ -174,17 +248,17 @@ print(classification_report(
     zero_division=0
 ))
 
-print("\nConfusion Matrix:")
+print("Confusion Matrix:")
 print(confusion_matrix(
     y_test,
     rf_predictions,
     labels=[0, 1]
 ))
 
-# 10. Feature importance
+# 9. Feature importance
 importance = pd.DataFrame({
-    "Feature": features,
-    "Importance": model.feature_importances_
+    "Feature": FEATURES,
+    "Importance": candidate_model.feature_importances_
 })
 
 importance = importance.sort_values(
@@ -196,7 +270,14 @@ print("\nFEATURE IMPORTANCE")
 print("------------------")
 print(importance.to_string(index=False))
 
-# 11. Save trained Random Forest model
-joblib.dump(model, "random_forest_model.pkl")
+# 10. Save candidate model separately
+joblib.dump(
+    candidate_model,
+    "random_forest_model_candidate.pkl"
+)
 
-print("\nRandom Forest model saved successfully!")
+print("\nCandidate model saved successfully!")
+print(
+    "Review the evaluation before replacing "
+    "the existing working model."
+)

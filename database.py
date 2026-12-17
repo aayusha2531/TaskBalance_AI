@@ -90,6 +90,30 @@ def init_db():
         )
     """)
 
+        # Add feature snapshot columns to existing prediction history
+    prediction_columns = [
+        column[1]
+        for column in cursor.execute(
+            "PRAGMA table_info(prediction_history)"
+        ).fetchall()
+    ]
+
+    feature_columns = {
+        "skill_match": "REAL",
+        "task_priority": "REAL",
+        "current_workload": "REAL",
+        "available_hours": "REAL",
+        "estimated_hours": "REAL",
+        "deadline_days": "REAL"
+    }
+
+    for column_name, column_type in feature_columns.items():
+        if column_name not in prediction_columns:
+            cursor.execute(f"""
+                ALTER TABLE prediction_history
+                ADD COLUMN {column_name} {column_type}
+            """)
+
     # 5. ACTUAL TASK OUTCOMES
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS task_outcomes (

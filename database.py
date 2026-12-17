@@ -27,7 +27,22 @@ def init_db():
             active INTEGER NOT NULL DEFAULT 1
         )
     """)
-        # Add required_skills to existing databases if missing
+
+    # 2. TASK TABLE
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS tasks (
+            task_id TEXT PRIMARY KEY,
+            task_name TEXT NOT NULL,
+            description TEXT,
+            priority INTEGER NOT NULL,
+            estimated_hours REAL NOT NULL,
+            deadline_date TEXT,
+            status TEXT NOT NULL DEFAULT 'Unassigned',
+            required_skills TEXT
+        )
+    """)
+
+    # Add required_skills to existing databases if missing
     task_columns = [
         column[1]
         for column in cursor.execute(
@@ -40,20 +55,6 @@ def init_db():
             ALTER TABLE tasks
             ADD COLUMN required_skills TEXT
         """)
-
-    # 2. TASK TABLE
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS tasks (
-            task_id TEXT PRIMARY KEY,
-            task_name TEXT NOT NULL,
-            description TEXT,
-            priority INTEGER NOT NULL,
-            estimated_hours REAL NOT NULL,
-                        deadline_date TEXT,
-            status TEXT NOT NULL DEFAULT 'Unassigned',
-            required_skills TEXT
-        )
-    """)
 
     # 3. DAILY ASSIGNMENT TABLE
     cursor.execute("""
@@ -89,7 +90,19 @@ def init_db():
         )
     """)
 
-    # 5. DATABASE INDEXES
+    # 5. ACTUAL TASK OUTCOMES
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS task_outcomes (
+            task_id TEXT NOT NULL,
+            employee_id TEXT NOT NULL,
+            actual_outcome TEXT NOT NULL,
+            actual_completion_date TEXT,
+            outcome_recorded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (task_id, employee_id)
+        )
+    """)
+
+    # 6. DATABASE INDEXES
     cursor.execute("""
         CREATE INDEX IF NOT EXISTS idx_assignment_employee_date
         ON assignments(employee_id, work_date)
@@ -110,6 +123,7 @@ def init_db():
     print("Tasks table: Created")
     print("Daily assignments table: Created")
     print("Prediction history: Created")
+    print("Task outcomes table: Created")
     print("Database initialized successfully!")
 
 

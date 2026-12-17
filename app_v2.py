@@ -26,6 +26,9 @@ st.set_page_config(
 
 DATABASE_NAME = "taskbalance.db"
 
+# Initialize database and create missing tables
+init_db()
+
 # ----------------------------------
 # DATABASE FUNCTIONS
 # ----------------------------------

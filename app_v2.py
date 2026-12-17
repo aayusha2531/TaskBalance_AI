@@ -1043,6 +1043,7 @@ elif page == "AI Employee Recommendation":
                 )
 
 
+
 # ----------------------------------
 # ACTUAL TASK OUTCOMES
 # ----------------------------------
@@ -1055,6 +1056,23 @@ elif page == "Actual Task Outcomes":
         "Record the actual result for each employee assigned to a task. "
         "Each employee-task combination is tracked separately."
     )
+
+    # Ensure the training table exists
+    with sqlite3.connect(DATABASE_NAME) as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS task_training_examples (
+                task_id TEXT NOT NULL,
+                employee_id TEXT NOT NULL,
+                skill_match REAL,
+                task_priority REAL,
+                current_workload REAL,
+                available_hours REAL,
+                estimated_hours REAL,
+                deadline_days REAL,
+                completed_on_time INTEGER NOT NULL,
+                PRIMARY KEY (task_id, employee_id)
+            )
+        """)
 
     assigned_pairs = read_data("""
         SELECT DISTINCT
@@ -1070,7 +1088,7 @@ elif page == "Actual Task Outcomes":
 
     if assigned_pairs.empty:
 
-        st.info("No active employee-task assignments were found.")
+        st.info("No employee-task assignments were found.")
 
     else:
 
@@ -1163,23 +1181,6 @@ elif page == "Actual Task Outcomes":
 
                 with sqlite3.connect(DATABASE_NAME) as conn:
 
-                    # CREATE TRAINING EXAMPLES TABLE
-                    conn.execute("""
-                        CREATE TABLE IF NOT EXISTS task_training_examples (
-                            task_id TEXT NOT NULL,
-                            employee_id TEXT NOT NULL,
-                            skill_match REAL,
-                            task_priority REAL,
-                            current_workload REAL,
-                            available_hours REAL,
-                            estimated_hours REAL,
-                            deadline_days REAL,
-                            completed_on_time INTEGER NOT NULL,
-                            PRIMARY KEY (task_id, employee_id)
-                        )
-                    """)
-
-                    # SAVE ACTUAL OUTCOME
                     conn.execute("""
                         INSERT INTO task_outcomes (
                             task_id,
@@ -1192,7 +1193,8 @@ elif page == "Actual Task Outcomes":
                         ON CONFLICT(task_id, employee_id)
                         DO UPDATE SET
                             actual_outcome = excluded.actual_outcome,
-                            actual_completion_date = excluded.actual_completion_date,
+                            actual_completion_date =
+                                excluded.actual_completion_date,
                             outcome_recorded_at = CURRENT_TIMESTAMP
                     """, (
                         task_id,
@@ -1201,7 +1203,6 @@ elif page == "Actual Task Outcomes":
                         saved_date
                     ))
 
-                    # FIND LATEST COMPLETE PREDICTION SNAPSHOT
                     prediction = conn.execute("""
                         SELECT
                             skill_match,
@@ -1253,7 +1254,8 @@ elif page == "Actual Task Outcomes":
                                 available_hours = excluded.available_hours,
                                 estimated_hours = excluded.estimated_hours,
                                 deadline_days = excluded.deadline_days,
-                                completed_on_time = excluded.completed_on_time
+                                completed_on_time =
+                                    excluded.completed_on_time
                         """, (
                             task_id,
                             employee_id,
@@ -1263,38 +1265,34 @@ elif page == "Actual Task Outcomes":
 
                     else:
 
-                        st.warning(
-                            "Outcome saved, but no complete prediction "
-                            "snapshot was found. Generate a prediction "
-                            "for this employee and task before recording "
-                            "its outcome if you want to use it for training."
-                        )
-
                         conn.execute("""
                             DELETE FROM task_training_examples
                             WHERE task_id = ?
                             AND employee_id = ?
-                        """, (
-                            task_id,
-                            employee_id
-                        ))
+                        """, (task_id, employee_id))
 
-                st.success(
-                    "Actual task outcome saved successfully!"
-                )
+                st.success("Actual task outcome saved successfully!")
 
                 if prediction:
                     st.success(
-                        "Actual outcome linked to its prediction "
-                        "features for future model training."
+                        "Outcome linked to prediction features "
+                        "for future model training."
+                    )
+                else:
+                    st.warning(
+                        "Outcome saved, but no complete prediction "
+                        "snapshot was found. Generate a prediction "
+                        "before recording an outcome."
                     )
 
                 st.rerun()
 
             except sqlite3.Error as error:
-                st.error(
-                    f"Could not save outcome: {error}"
-                )
+                st.error(f"Could not save outcome: {error}")
+
+    # Display recorded outcomes
+
+    st.divider()
 
     st.subheader("Recorded Employee Task Outcomes")
 
@@ -1323,25 +1321,27 @@ elif page == "Actual Task Outcomes":
             hide_index=True
         )
 
-        st.metric(
-            "Recorded Outcomes",
-            len(outcomes)
-        )
-        st.divider()
+        st.metric("Recorded Outcomes", len(outcomes))
+
+    # Export training data
+
+    st.divider()
 
     st.subheader("📥 Export Actual Outcomes for Model Training")
 
-    training_data = read_data("""
-        SELECT
-            skill_match,
-            task_priority,
-            current_workload,
-            available_hours,
-            estimated_hours,
-            deadline_days,
-            completed_on_time
-        FROM task_training_examples
-    """)
+    with sqlite3.connect(DATABASE_NAME) as conn:
+
+        training_data = pd.read_sql_query("""
+            SELECT
+                skill_match,
+                task_priority,
+                current_workload,
+                available_hours,
+                estimated_hours,
+                deadline_days,
+                completed_on_time
+            FROM task_training_examples
+        """, conn)
 
     if not training_data.empty:
 
@@ -1350,17 +1350,16 @@ elif page == "Actual Task Outcomes":
             len(training_data)
         )
 
-        csv_data = training_data.to_csv(index=False)
-
         st.download_button(
             label="Download Training Data (CSV)",
-            data=csv_data,
+            data=training_data.to_csv(index=False),
             file_name="actual_task_outcomes.csv",
             mime="text/csv",
             use_container_width=True
         )
 
     else:
+
         st.info(
             "No complete prediction-linked training examples available yet."
         )

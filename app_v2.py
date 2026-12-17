@@ -4,11 +4,15 @@ from workload_manager import (
     get_daily_workload,
     get_weekly_workload
 )
+
+from database import init_db
+
 import streamlit as st
 import pandas as pd
 import sqlite3
 import joblib
 from datetime import date, timedelta
+
 from prediction_engine import (
     predict_task_completion,
     evaluate_all_employees

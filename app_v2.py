@@ -130,7 +130,6 @@ if page == "Dashboard":
 
     assigned_hours = weekly_hours.iloc[0]["total_hours"]
 
-    # Dashboard metrics
     col1, col2, col3, col4 = st.columns(4)
 
     col1.metric("Total Employees", total_employees)
@@ -143,7 +142,6 @@ if page == "Dashboard":
 
     st.divider()
 
-    # Employee overview
     st.subheader("Employee Overview")
 
     employees = read_data("""
@@ -169,7 +167,6 @@ if page == "Dashboard":
 
     st.divider()
 
-    # Task overview
     st.subheader("Task Overview")
 
     tasks = read_data("""
@@ -197,10 +194,10 @@ if page == "Dashboard":
         f"Current planning week: {week_start} to {week_end}"
     )
 
-# ----------------------------------
-# OTHER PAGES - UNDER DEVELOPMENT
-# ----------------------------------
 
+# ----------------------------------
+# EMPLOYEE MANAGEMENT
+# ----------------------------------
 
 elif page == "Employee Management":
 
@@ -211,7 +208,6 @@ elif page == "Employee Management":
         ORDER BY employee_name
     """)
 
-    # ADD EMPLOYEE
     st.subheader("➕ Register New Employee")
 
     with st.form("add_employee_form"):
@@ -288,13 +284,10 @@ elif page == "Employee Management":
                 st.rerun()
 
             except sqlite3.IntegrityError:
-                st.error(
-                    "This Employee ID already exists."
-                )
+                st.error("This Employee ID already exists.")
 
     st.divider()
 
-    # VIEW EMPLOYEES
     st.subheader("📋 Registered Employees")
 
     active_employees = employees[
@@ -321,7 +314,6 @@ elif page == "Employee Management":
 
     st.divider()
 
-    # EDIT EMPLOYEE
     st.subheader("✏️ Edit Employee")
 
     if not active_employees.empty:
@@ -406,7 +398,6 @@ elif page == "Employee Management":
                 st.success("Employee updated successfully!")
                 st.rerun()
 
-        # DEACTIVATE EMPLOYEE
         if st.button("Deactivate Selected Employee"):
             with sqlite3.connect(DATABASE_NAME) as conn:
                 conn.execute("""
@@ -419,6 +410,10 @@ elif page == "Employee Management":
             st.rerun()
 
 
+# ----------------------------------
+# TASK MANAGEMENT
+# ----------------------------------
+
 elif page == "Task Management":
 
     st.header("📋 Task Management")
@@ -428,7 +423,6 @@ elif page == "Task Management":
         ORDER BY deadline_date
     """)
 
-    # ADD TASK
     st.subheader("➕ Register New Task")
 
     with st.form("add_task_form"):
@@ -439,10 +433,11 @@ elif page == "Task Management":
             new_task_id = st.text_input("Task ID")
             new_task_name = st.text_input("Task Name")
             description = st.text_area("Task Description")
+
             required_skills = st.text_input(
-    "Required Skills",
-    placeholder="e.g. Python, SQL, Machine Learning"
-)
+                "Required Skills",
+                placeholder="e.g. Python, SQL, Machine Learning"
+            )
 
             priority = st.select_slider(
                 "Task Priority",
@@ -478,25 +473,25 @@ elif page == "Task Management":
             try:
                 with sqlite3.connect(DATABASE_NAME) as conn:
                     conn.execute("""
-                       INSERT INTO tasks (
-    task_id,
-    task_name,
-    description,
-    priority,
-    estimated_hours,
-    deadline_date,
-    status,
-    required_skills
-)
-VALUES (?, ?, ?, ?, ?, ?, 'Unassigned', ?)
+                        INSERT INTO tasks (
+                            task_id,
+                            task_name,
+                            description,
+                            priority,
+                            estimated_hours,
+                            deadline_date,
+                            status,
+                            required_skills
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, 'Unassigned', ?)
                     """, (
                         new_task_id.strip(),
                         new_task_name.strip(),
                         description.strip(),
-priority,
-estimated_hours,
-deadline.isoformat(),
-required_skills.strip()
+                        priority,
+                        estimated_hours,
+                        deadline.isoformat(),
+                        required_skills.strip()
                     ))
 
                 st.success("Task added successfully!")
@@ -507,7 +502,6 @@ required_skills.strip()
 
     st.divider()
 
-    # VIEW TASKS
     st.subheader("📋 Registered Tasks")
 
     if not tasks.empty:
@@ -533,7 +527,6 @@ required_skills.strip()
 
     st.divider()
 
-    # EDIT TASK
     st.subheader("✏️ Edit Task")
 
     if not tasks.empty:
@@ -558,11 +551,12 @@ required_skills.strip()
                 "Description",
                 value=selected_task["description"] or ""
             )
+
             edit_required_skills = st.text_input(
-    "Required Skills",
-    value=selected_task["required_skills"] or "",
-    placeholder="e.g. Python, SQL, Machine Learning"
-)
+                "Required Skills",
+                value=selected_task["required_skills"] or "",
+                placeholder="e.g. Python, SQL, Machine Learning"
+            )
 
             edit_priority = st.select_slider(
                 "Priority",
@@ -643,6 +637,9 @@ required_skills.strip()
                 st.rerun()
 
 
+# ----------------------------------
+# WORKLOAD PLANNING
+# ----------------------------------
 
 elif page == "Workload Planning":
 
@@ -656,10 +653,6 @@ elif page == "Workload Planning":
     work_date = selected_date.isoformat()
 
     st.divider()
-
-    # ----------------------------------
-    # NEW TASK ASSIGNMENT
-    # ----------------------------------
 
     st.subheader("➕ Assign Task to Employee")
 
@@ -703,17 +696,13 @@ elif page == "Workload Planning":
             selected_employee = st.selectbox(
                 "Select Employee",
                 employee_options,
-                format_func=lambda x: (
-                    f"{employee_names[x]} ({x})"
-                )
+                format_func=lambda x: f"{employee_names[x]} ({x})"
             )
 
             selected_task = st.selectbox(
                 "Select Task",
                 task_options,
-                format_func=lambda x: (
-                    f"{task_names[x]} ({x})"
-                )
+                format_func=lambda x: f"{task_names[x]} ({x})"
             )
 
             allocated_hours = st.number_input(
@@ -756,10 +745,6 @@ elif page == "Workload Planning":
 
     st.divider()
 
-    # ----------------------------------
-    # DAILY WORKLOAD
-    # ----------------------------------
-
     st.subheader("☀️ Daily Workload Overview")
 
     daily_data = pd.DataFrame(
@@ -785,10 +770,6 @@ elif page == "Workload Planning":
 
     st.divider()
 
-    # ----------------------------------
-    # WEEKLY WORKLOAD
-    # ----------------------------------
-
     st.subheader("📊 Weekly Workload Overview")
 
     weekly_data = pd.DataFrame(
@@ -813,10 +794,6 @@ elif page == "Workload Planning":
         st.info("No weekly workload data available.")
 
     st.divider()
-
-    # ----------------------------------
-    # ASSIGNMENT DETAILS
-    # ----------------------------------
 
     st.subheader("📋 Assignment Details")
 
@@ -847,9 +824,18 @@ elif page == "Workload Planning":
         st.info("No assignments for this date yet.")
 
 
+# ----------------------------------
+# AI PREDICTION
+# ----------------------------------
+
 elif page == "AI Prediction":
+
     st.header("AI Task Completion Prediction")
-    st.write("Select a task and an employee to predict the likelihood of completing the task on time.")
+
+    st.write(
+        "Select a task and an employee to predict "
+        "the likelihood of completing the task on time."
+    )
 
     employees = read_data("""
         SELECT employee_id, employee_name
@@ -866,10 +852,22 @@ elif page == "AI Prediction":
     """)
 
     if employees.empty or tasks.empty:
-        st.warning("Please register at least one active employee and one available task.")
+        st.warning(
+            "Please register at least one active employee "
+            "and one available task."
+        )
+
     else:
-        employee_names = dict(zip(employees["employee_id"], employees["employee_name"]))
-        task_names = dict(zip(tasks["task_id"], tasks["task_name"]))
+
+        employee_names = dict(zip(
+            employees["employee_id"],
+            employees["employee_name"]
+        ))
+
+        task_names = dict(zip(
+            tasks["task_id"],
+            tasks["task_name"]
+        ))
 
         selected_employee = st.selectbox(
             "Select Employee",
@@ -884,32 +882,67 @@ elif page == "AI Prediction":
         )
 
         if st.button("Generate Prediction"):
-            result = predict_task_completion(selected_task, selected_employee)
+
+            result = predict_task_completion(
+                selected_task,
+                selected_employee
+            )
 
             if "error" in result:
                 st.error(result["error"])
+
             else:
+
                 st.subheader("Prediction Results")
 
-                st.write("**Employee:**", result["employee_name"])
-                st.write("**Task:**", result["task_name"])
-                st.write("**Skill Match:**", round(result["skill_match"], 2), "/ 5")
-                st.write("**Current Workload:**", result["current_workload"], "/ 10")
-                st.write("**Available Weekly Hours:**", result["available_hours"])
+                st.write(
+                    "**Employee:**",
+                    result["employee_name"]
+                )
 
-                probability = result["on_time_probability"] * 100
+                st.write(
+                    "**Task:**",
+                    result["task_name"]
+                )
+
+                st.write(
+                    "**Skill Match:**",
+                    round(result["skill_match"], 2),
+                    "/ 5"
+                )
+
+                st.write(
+                    "**Current Workload:**",
+                    result["current_workload"],
+                    "/ 10"
+                )
+
+                st.write(
+                    "**Available Weekly Hours:**",
+                    result["available_hours"]
+                )
+
+                probability = (
+                    result["on_time_probability"] * 100
+                )
 
                 if result["predicted_result"] == 1:
-                    st.success("Likely to complete the task on time.")
+                    st.success(
+                        "Likely to complete the task on time."
+                    )
                 else:
-                    st.warning("There is a risk of task delay.")
+                    st.warning(
+                        "There is a risk of task delay."
+                    )
 
-                st.metric("On-Time Completion Probability", f"{probability:.1f}%")
+                st.metric(
+                    "On-Time Completion Probability",
+                    f"{probability:.1f}%"
+                )
 
+                # SAVE PREDICTION AND FEATURE SNAPSHOT
                 with sqlite3.connect(DATABASE_NAME) as conn:
-                    conn.execute("""
-                        
-                with sqlite3.connect(DATABASE_NAME) as conn:
+
                     conn.execute("""
                         INSERT INTO prediction_history (
                             task_id,
@@ -939,17 +972,15 @@ elif page == "AI Prediction":
                         result["deadline_days"]
                     ))
 
-                    """, (
-                        selected_task,
-                        selected_employee,
-                        result["predicted_result"],
-                        result["on_time_probability"],
-                        date.today().isoformat()
-                    ))
-
                 st.success("Prediction saved to history.")
 
+
+# ----------------------------------
+# AI EMPLOYEE RECOMMENDATION
+# ----------------------------------
+
 elif page == "AI Employee Recommendation":
+
     st.header("AI Employee Recommendation")
 
     st.write(
@@ -968,6 +999,7 @@ elif page == "AI Employee Recommendation":
         st.warning("No available tasks found.")
 
     else:
+
         task_names = dict(
             zip(tasks["task_id"], tasks["task_name"])
         )
@@ -986,6 +1018,7 @@ elif page == "AI Employee Recommendation":
                 st.error(result["error"])
 
             else:
+
                 st.subheader(
                     f"Recommendations for: {result['task_name']}"
                 )
@@ -1008,10 +1041,16 @@ elif page == "AI Employee Recommendation":
                     "Use these predictions as decision support, "
                     "not as a replacement for managerial judgment."
                 )
-                
+
+
+# ----------------------------------
+# ACTUAL TASK OUTCOMES
+# ----------------------------------
 
 elif page == "Actual Task Outcomes":
+
     st.header("Actual Employee Task Outcomes")
+
     st.write(
         "Record the actual result for each employee assigned to a task. "
         "Each employee-task combination is tracked separately."
@@ -1030,8 +1069,11 @@ elif page == "Actual Task Outcomes":
     """)
 
     if assigned_pairs.empty:
+
         st.info("No active employee-task assignments were found.")
+
     else:
+
         assigned_pairs["selection_label"] = (
             assigned_pairs["task_name"].astype(str)
             + " — "
@@ -1047,6 +1089,7 @@ elif page == "Actual Task Outcomes":
             "Select assigned task and employee",
             assigned_pairs["selection_label"].tolist()
         )
+
         selected_pair = assigned_pairs[
             assigned_pairs["selection_label"] == selected_label
         ].iloc[0]
@@ -1064,12 +1107,18 @@ elif page == "Actual Task Outcomes":
             existing.iloc[0]["actual_outcome"]
             if not existing.empty else "On Time"
         )
-        outcome_options = ["On Time", "Late", "Not Completed"]
+
+        outcome_options = [
+            "On Time",
+            "Late",
+            "Not Completed"
+        ]
 
         if existing_outcome not in outcome_options:
             existing_outcome = "On Time"
 
         with st.form("record_actual_outcome_form"):
+
             actual_outcome = st.selectbox(
                 "Actual outcome",
                 outcome_options,
@@ -1082,9 +1131,12 @@ elif page == "Actual Task Outcomes":
             )
 
             default_date = date.today()
+
             if existing_date:
                 try:
-                    default_date = date.fromisoformat(str(existing_date))
+                    default_date = date.fromisoformat(
+                        str(existing_date)
+                    )
                 except ValueError:
                     pass
 
@@ -1099,8 +1151,8 @@ elif page == "Actual Task Outcomes":
                 use_container_width=True
             )
 
-        
         if save_outcome:
+
             saved_date = (
                 None
                 if actual_outcome == "Not Completed"
@@ -1108,9 +1160,10 @@ elif page == "Actual Task Outcomes":
             )
 
             try:
+
                 with sqlite3.connect(DATABASE_NAME) as conn:
 
-                    # Create a table for actual training examples
+                    # CREATE TRAINING EXAMPLES TABLE
                     conn.execute("""
                         CREATE TABLE IF NOT EXISTS task_training_examples (
                             task_id TEXT NOT NULL,
@@ -1126,7 +1179,7 @@ elif page == "Actual Task Outcomes":
                         )
                     """)
 
-                    # Save the actual outcome
+                    # SAVE ACTUAL OUTCOME
                     conn.execute("""
                         INSERT INTO task_outcomes (
                             task_id,
@@ -1148,7 +1201,7 @@ elif page == "Actual Task Outcomes":
                         saved_date
                     ))
 
-                    # Find the latest prediction with a complete feature snapshot
+                    # FIND LATEST COMPLETE PREDICTION SNAPSHOT
                     prediction = conn.execute("""
                         SELECT
                             skill_match,
@@ -1168,9 +1221,13 @@ elif page == "Actual Task Outcomes":
                         AND deadline_days IS NOT NULL
                         ORDER BY prediction_id DESC
                         LIMIT 1
-                    """, (task_id, employee_id)).fetchone()
+                    """, (
+                        task_id,
+                        employee_id
+                    )).fetchone()
 
                     if prediction:
+
                         completed_on_time = (
                             1 if actual_outcome == "On Time" else 0
                         )
@@ -1205,30 +1262,39 @@ elif page == "Actual Task Outcomes":
                         ))
 
                     else:
+
                         st.warning(
                             "Outcome saved, but no complete prediction "
-                            "snapshot was found. Generate a prediction for "
-                            "this employee and task before recording its "
-                            "outcome if you want to use it for training."
+                            "snapshot was found. Generate a prediction "
+                            "for this employee and task before recording "
+                            "its outcome if you want to use it for training."
                         )
 
                         conn.execute("""
                             DELETE FROM task_training_examples
-                            WHERE task_id = ? AND employee_id = ?
-                        """, (task_id, employee_id))
+                            WHERE task_id = ?
+                            AND employee_id = ?
+                        """, (
+                            task_id,
+                            employee_id
+                        ))
 
-                st.success("Actual task outcome saved successfully!")
+                st.success(
+                    "Actual task outcome saved successfully!"
+                )
 
                 if prediction:
                     st.success(
-                        "Actual outcome linked to its prediction features "
-                        "for future model training."
+                        "Actual outcome linked to its prediction "
+                        "features for future model training."
                     )
 
                 st.rerun()
 
             except sqlite3.Error as error:
-                st.error(f"Could not save outcome: {error}")
+                st.error(
+                    f"Could not save outcome: {error}"
+                )
 
     st.subheader("Recorded Employee Task Outcomes")
 
@@ -1246,18 +1312,34 @@ elif page == "Actual Task Outcomes":
     """)
 
     if outcomes.empty:
+
         st.info("No actual outcomes have been recorded yet.")
+
     else:
+
         st.dataframe(
             outcomes,
             use_container_width=True,
             hide_index=True
         )
-        st.metric("Recorded Outcomes", len(outcomes))
+
+        st.metric(
+            "Recorded Outcomes",
+            len(outcomes)
+        )
+
+
+# ----------------------------------
+# PREDICTION HISTORY
+# ----------------------------------
 
 elif page == "Prediction History":
+
     st.header("Prediction History")
-    st.write("View previously generated AI task completion predictions.")
+
+    st.write(
+        "View previously generated AI task completion predictions."
+    )
 
     history = read_data("""
         SELECT
@@ -1278,12 +1360,18 @@ elif page == "Prediction History":
     """)
 
     if history.empty:
+
         st.info("No predictions have been generated yet.")
+
     else:
+
         st.dataframe(
             history,
             use_container_width=True,
             hide_index=True
         )
 
-        st.metric("Total Predictions", len(history))
+        st.metric(
+            "Total Predictions",
+            len(history)
+        )

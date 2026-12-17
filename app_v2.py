@@ -1327,6 +1327,43 @@ elif page == "Actual Task Outcomes":
             "Recorded Outcomes",
             len(outcomes)
         )
+        st.divider()
+
+    st.subheader("📥 Export Actual Outcomes for Model Training")
+
+    training_data = read_data("""
+        SELECT
+            skill_match,
+            task_priority,
+            current_workload,
+            available_hours,
+            estimated_hours,
+            deadline_days,
+            completed_on_time
+        FROM task_training_examples
+    """)
+
+    if not training_data.empty:
+
+        st.metric(
+            "Available Training Examples",
+            len(training_data)
+        )
+
+        csv_data = training_data.to_csv(index=False)
+
+        st.download_button(
+            label="Download Training Data (CSV)",
+            data=csv_data,
+            file_name="actual_task_outcomes.csv",
+            mime="text/csv",
+            use_container_width=True
+        )
+
+    else:
+        st.info(
+            "No complete prediction-linked training examples available yet."
+        )
 
 
 # ----------------------------------
